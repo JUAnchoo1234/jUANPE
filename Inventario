@@ -1,0 +1,274 @@
+import sqlite3
+import time
+import os
+from rich import print
+from rich.console import Console
+from rich.progress import track
+from rich.table import Table
+from rich import box
+
+# Nombro la db
+DB_NAME = "inventario.db"
+
+# Inicializo la consola de RICH
+console = Console()
+
+# CREO LA DB
+conexion = sqlite3.connect(DB_NAME)
+cursor = conexion.cursor() 
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS productos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre TEXT NOT NULL,
+    descripcion TEXT NOT NULL,
+    cantidad INTEGER CHECK( cantidad >= 0 ), 
+    precio REAL NOT NULL,
+    categoria TEXT NOT NULL
+)
+""")
+conexion.commit()
+conexion.close()
+
+# CONECTARSE
+def conectar():
+    return sqlite3.connect(DB_NAME)
+
+# AGREGAR PRODUCTOS
+def agregar():
+    try:
+        print("\n[bold yellow]¡Agreguemos el producto![/bold yellow]")
+        nombre = input("Ingrese el nombre del producto: ").strip()
+        descripcion = input("Ingrese la descripción del producto: ").strip()
+        cantidad = int(input("Ingrese el stock del producto: "))
+        precio = float(input("Ingrese el precio del producto: $"))
+        categoria = input("Ingrese la categoría del producto: ").strip()
+        
+        datos_productos = (nombre, descripcion, cantidad, precio, categoria)
+        
+        with conectar() as con:
+            con.execute("INSERT INTO productos (nombre, descripcion, cantidad, precio, categoria) VALUES (?,?,?,?,?)", datos_productos)
+            for i in track(range(50), description="AGREGANDO PRODUCTO..."):
+                time.sleep(0.05)
+            print("[green]¡Producto agregado correctamente![/green]")
+            
+    except ValueError:
+        print("[red]Datos inválidos. Stock debe ser entero, Precio debe ser numérico.[/red]")
+    except sqlite3.Error as e:
+        print(f"[red]Error al agregar producto: {e}[/red]")
+
+# MOSTRAR PRODUCTOS
+def mostrar():
+    for i in track(range(50), description="MOSTRANDO INVENTARIO..."):
+        time.sleep(0.05)
+    try:
+        with conectar() as con:
+            cursor = con.execute("SELECT * FROM productos")
+            productos_mostrar = cursor.fetchall()
+            
+            if not productos_mostrar:
+                print("[yellow]No hay productos para mostrar en el inventario[/yellow]")
+            else:
+              table = Table(title="[bold cyan] INVENTARIO [/bold cyan]")
+              table.add_column("ID", style="cyan", no_wrap=True)
+              table.add_column("Nombre", style="cyan", no_wrap=True)
+              table.add_column("Descripción", style="cyan", no_wrap=True)
+              table.add_column("Stock", style="cyan", no_wrap=True)
+              table.add_column("Precio", style="cyan", no_wrap=True)
+              table.add_column("Categoría", style="cyan", no_wrap=True)
+              
+              for id_producto, nombre, descripcion, cantidad, precio, categoria in productos_mostrar:
+                  cantidad_str = str(cantidad)
+                  if cantidad <= 0:
+                      cantidad_str = f"[bold red]{cantidad} (Sin stock!)[/bold red]"
+                  table.add_row(str(id_producto), nombre, descripcion, cantidad_str, str(precio), categoria)
+              console.print(table)
+
+    except sqlite3.Error as e:
+        print(f"[red]Error al leer la base de datos: {e}[/red]")
+
+# BUSCAR PRODUCTO
+def buscar():
+    try:
+        criterio = console.input("\n[yellow]¿Qué producto desea buscar? Ingrese ID o Nombre: [/yellow]").strip()
+        with conectar() as con:
+            cursor = con.execute("SELECT * FROM productos WHERE id = ? OR nombre = ?", (criterio, criterio))
+            producto = cursor.fetchone()
+            
+            if producto:
+                id_producto, nombre, descripcion, cantidad, precio, categoria = producto
+                
+                tabla = Table(title="\n[bold green]¡PRODUCTO ENCONTRADO![/bold green]")
+                tabla.add_column("ID", style="cyan", no_wrap=True)
+                tabla.add_column("Nombre", style="cyan", no_wrap=True)
+                tabla.add_column("Descripción", style="cyan", no_wrap=True)
+                tabla.add_column("Stock", style="cyan", no_wrap=True)
+                tabla.add_column("Precio", style="cyan", no_wrap=True)
+                tabla.add_column("Categoría", style="cyan", no_wrap=True)
+                tabla.add_row(str(id_producto), nombre, descripcion, str(cantidad), str(precio), categoria)
+                console.print(tabla)
+            else:
+                print("[red]Producto no encontrado.[/red]")
+    except sqlite3.Error as e:
+        print(f"[red]Error al buscar producto: {e}[/red]")
+
+# ELIMINAR PRODUCTOS
+def eliminar():
+    print("\n[yellow]Para eliminar un solo producto ingrese el nombre abajo. Para borrar TODO el inventario escriba [/yellow][bold red]TODO[/bold red]")
+    id_eliminar = console.input("[yellow]Escriba el nombre/ID o TODO: [/yellow]").strip().lower()
+    
+    try:
+        verificador = console.input(f"[yellow]¿Está seguro que desea ejecutar esta acción con '{id_eliminar}'? (si/no): [/yellow]").strip().lower()
+        
+        if id_eliminar == "todo" and verificador == "si":
+            with conectar() as con:
+                con.execute("DELETE FROM productos")
+                con.execute("DELETE FROM sqlite_sequence WHERE name='productos'")
+            print("[bold green]¡La base de datos fue formateada con éxito![/bold green]")
+            
+        elif id_eliminar != "todo" and verificador == "si":
+            with conectar() as con:
+                cursor = con.execute("DELETE FROM productos WHERE id = ? OR nombre = ?", (id_eliminar, id_eliminar))
+                if cursor.rowcount > 0:
+                    print("[green]¡Producto Eliminado de la DB![/green]")
+                else:
+                    print("[red]Producto no encontrado en la DB.[/red]")
+        else:
+            print("[yellow]Operación cancelada. El inventario NO se modificó.[/yellow]")
+            
+    except sqlite3.Error as e:
+        print(f"[red]Error al eliminar producto: {e}[/red]")
+
+# MODIFICAR/ACTUALIZAR PRODUCTOS
+def modificar():
+    try:
+        criterio = console.input("\n[yellow]Escriba el nombre o ID del producto a modificar: [/yellow]").strip()
+        with conectar() as con:
+            cursor = con.execute("SELECT * FROM productos WHERE id = ? OR nombre = ?", (criterio, criterio))
+            producto_update = cursor.fetchone()
+            
+        if not producto_update:
+            print("[red]Producto no encontrado.[/red]")
+            return
+
+        id_producto, nombre, descripcion, cantidad, precio, categoria = producto_update
+        print(f"\n[cyan]Producto Encontrado: ID: {id_producto} | Nombre: {nombre} | Desc: {descripcion} | Stock: {cantidad} | Precio: ${precio} | Cat: {categoria}[/cyan]")
+        
+        print("\nOpciones de modificación:\n 1--> Nombre\n 2--> Descripción\n 3--> Cantidad\n 4--> Precio\n 5--> Categoría")
+        criterio_modificar = int(input("¿Qué desea modificar? (1-5): "))
+        
+        with conectar() as con:
+            if criterio_modificar == 1:
+                nuevo_nombre = input("Ingrese el nuevo nombre del producto: ").strip()
+                con.execute("UPDATE productos SET nombre = ? WHERE id = ?", (nuevo_nombre, id_producto))
+                print("[green]Nombre actualizado correctamente.[/green]")
+                
+            elif criterio_modificar == 2:
+                nueva_descripcion = input("Ingrese la nueva descripción del producto: ").strip()
+                con.execute("UPDATE productos SET descripcion = ? WHERE id = ?", (nueva_descripcion, id_producto))
+                print("[green]Descripción actualizada correctamente.[/green]")
+                
+            elif criterio_modificar == 3:
+                nueva_cantidad = int(input("Ingrese el nuevo stock del producto: "))
+                if nueva_cantidad >= 0:
+                    con.execute("UPDATE productos SET cantidad = ? WHERE id = ?", (nueva_cantidad, id_producto))
+                    print("[green]Stock actualizado correctamente.[/green]")
+                else:
+                    print("[red]El stock tiene que ser mayor a 0.[/red]")
+                    
+            elif criterio_modificar == 4:
+                nuevo_precio = float(input("Ingrese el nuevo precio del producto: $"))
+                con.execute("UPDATE productos SET precio = ? WHERE id = ?", (nuevo_precio, id_producto))
+                print("[green]Precio actualizado correctamente.[/green]")
+                
+            elif criterio_modificar == 5:
+                nueva_categoria = input("Ingrese la nueva categoría del producto: ").strip()
+                con.execute("UPDATE productos SET categoria = ? WHERE id = ?", (nueva_categoria, id_producto))
+                print("[green]Categoría actualizada correctamente.[/green]")
+                
+            else:
+                print("[red]Opción no válida.[/red]")
+
+    except ValueError:
+        print("[red]Datos inválidos. Asegúrese de ingresar números donde corresponda.[/red]")
+    except sqlite3.Error as e:
+        print(f"[red]Error al modificar producto: {e}[/red]")
+
+#Reporte de productos que tengan una cantidad igual o inferior a un límite especificado por el usuario o usuaria.
+def bajo_stock():
+    try:
+        limite_minimo= int(console.input("[yellow] Ingrese el limite de stock minimo para generar el reporte: [/yellow]"))
+        with conectar() as con:
+            cursor= con.execute(" SELECT * FROM productos WHERE cantidad <= ?", (limite_minimo,))
+            productos_limite= cursor.fetchall()
+            if not productos_limite:
+                print(f"[green]No hay productos con {limite_minimo} unidades o menos[/green]")
+            #TABLA DE REPORTE
+            else:
+                tabla=Table(title=f"[bold red] REPORTE DE STOCK LIMITE: {limite_minimo} [/bold red]")
+                tabla.add_column("ID", style="cyan", no_wrap=True)
+                tabla.add_column("Nombre", style="cyan", no_wrap=True)
+                tabla.add_column("Descripción", style="cyan", no_wrap=True)
+                tabla.add_column("Stock", style="cyan", no_wrap=True)
+                tabla.add_column("Precio", style="cyan", no_wrap=True)
+                tabla.add_column("Categoría", style="cyan", no_wrap=True)
+                for id_producto, nombre, descripcion, cantidad, precio, categoria in productos_limite:
+                    #rich solo acepta strings
+                    tabla.add_row(str(id_producto), nombre, descripcion,str(cantidad), str(precio), categoria)
+                console.print(tabla)
+    except ValueError:
+        print("[red]Datos inválidos --> ingrese un número entero[/red]")
+    except sqlite3.Error as e:
+        print(f"[red]Error al generar el reporte: {e}[/red]")
+                    
+# PRINCIPAL
+while True:
+    os.system('cls' if os.name == 'nt' else 'clear')
+    
+    # MENU PRINCIPAL CON AYUDA DE RICH
+    tabla_menu = Table(title="\n[bold cyan]||| MENÚ PRINCIPAL |||[/bold cyan]", box=box.ROUNDED, show_header=False)
+    
+    # COLUMNAS DEL MENU
+    tabla_menu.add_column("Opcion", justify="center", style="bold yellow")
+    tabla_menu.add_column("Acción", style="white")
+    
+    # OPCIONES
+    tabla_menu.add_row("1", "Agregar un producto")
+    tabla_menu.add_row("2", "Mostrar productos cargados")
+    tabla_menu.add_row("3", "Buscar un producto")
+    tabla_menu.add_row("4", "Eliminar un producto")
+    tabla_menu.add_row("5", "Modificar un producto")
+    tabla_menu.add_row("6", "Hacer un reporte de productos de bajo stock")
+    tabla_menu.add_row("7", "[bold red]Salir del programa[/bold red]") 
+
+    
+    console.print(tabla_menu)
+    
+    try:
+        opcion = int(input("\n¿Qué opción desea elegir (1-7)?: "))
+        
+        if opcion == 1:
+            agregar()
+        elif opcion == 2:
+            mostrar()
+        elif opcion == 3:
+            buscar()
+        elif opcion == 4:
+            eliminar()
+        elif opcion == 5:
+            modificar()
+        elif opcion == 6:
+            bajo_stock()
+        elif opcion == 7:
+            print("\n[bold green]Gracias por usar el sistema de inventario.[/bold green]")
+            break
+        else:
+            print("[red]Opción inválida, intentar de nuevo.[/red]")
+            
+        # FRENO PARA EL CLEAR OS
+        console.input("\n[bold yellow]PRESIONE ENTER PARA VOLVER AL MENU PRINCIPAL...[/bold yellow]")
+        
+    except ValueError:
+        print("[red]Error: Por favor, ingrese un número válido del 1 al 7.[/red]")
+        # SEGUNDO FRENO
+        console.input("\n[bold yellow]PRESIONE ENTER PARA VOLVER AL MENU PRINCIPAL...[/bold yellow]")
